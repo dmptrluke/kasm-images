@@ -15,7 +15,7 @@ RUN apt-get update && \
     dbus dbus-broker dnsutils iputils-ping wget zsh git curl \
     zoxide fzf bat python3-pip python3-bs4 python3-venv \
     thunar-archive-plugin jq gnupg2 xfce4-taskmanager \
-    unzip inkscape xarchiver ca-certificates rustup && \
+    unzip inkscape xarchiver ca-certificates rustup build-essential && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 COPY ./src/install_fonts.sh $INST_SCRIPTS/fonts/
