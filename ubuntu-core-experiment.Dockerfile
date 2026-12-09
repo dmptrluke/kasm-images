@@ -22,10 +22,11 @@ RUN apt-get update && \
     breeze-cursor-theme gtk2-engines-murrine sassc xfce4-whiskermenu-plugin && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-COPY src/install_fonts.sh src/install_desktop.sh src/install_cli.sh /tmp/kasm-custom/
+COPY src/install_fonts.sh src/install_desktop.sh src/install_cli.sh src/install_selected_apps.sh /tmp/kasm-custom/
 RUN bash /tmp/kasm-custom/install_fonts.sh && \
     bash /tmp/kasm-custom/install_desktop.sh && \
     bash /tmp/kasm-custom/install_cli.sh "$TARGETARCH" && \
+    bash /tmp/kasm-custom/install_selected_apps.sh "$TARGETARCH" && \
     rm -rf /tmp/kasm-custom
 
 # 1Password's signed APT repository (desktop package is AMD64 only here).

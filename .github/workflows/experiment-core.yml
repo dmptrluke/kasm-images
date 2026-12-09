@@ -94,17 +94,34 @@ jobs:
           docker run --rm --entrypoint /bin/bash \
             -v "$PWD/src/smoke-test.sh:/tmp/smoke-test.sh:ro" \
             kasm-experiment:local /tmp/smoke-test.sh
+      - name: Selected application verification
+        if: steps.config.outputs.skip != 'true' && matrix.variant != 'desktop'
+        run: |
+          docker run --rm --entrypoint /bin/bash kasm-experiment:local -c '
+            set -e
+            for app in google-chrome-stable firefox gimp vlc; do
+              dpkg -s "$app" | grep -qx "Status: install ok installed"
+            done
+            google-chrome-stable --version
+            firefox --version
+            gimp --version
+            vlc --version
+            if [ "$(dpkg --print-architecture)" = amd64 ]; then
+              test -x /opt/Telegram/Telegram
+              test -s /usr/share/applications/telegram.desktop
+            fi
+          '
       - name: Core application exclusion and XTerm dependency inspection
         if: steps.config.outputs.skip != 'true' && matrix.variant != 'desktop'
         run: |
           docker run --rm --entrypoint /bin/bash kasm-experiment:local -c '
             set -e
-            for pkg in zoom slack-desktop postman nextcloud-desktop nextcloud-desktop-cmd sublime-text; do
+            for pkg in zoom slack-desktop postman nextcloud-desktop nextcloud-desktop-cmd sublime-text chromium chromium-browser signal-desktop thunderbird onlyoffice-desktopeditors remmina ansible ansible-core; do
               if dpkg -s "$pkg" 2>/dev/null | grep -qx "Status: install ok installed"; then
                 echo "Unexpected package: $pkg"; exit 1
               fi
             done
-            for tool in zoom slack postman nextcloud; do
+            for tool in zoom slack postman nextcloud chromium chromium-browser signal-desktop thunderbird remmina ansible; do
               if command -v "$tool"; then echo "Unexpected executable: $tool"; exit 1; fi
             done
             if command -v xterm; then
