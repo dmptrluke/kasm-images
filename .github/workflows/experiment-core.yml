@@ -1,0 +1,131 @@
+name: Compare Kasm core and desktop bases
+
+on:
+  push:
+    branches: [experiment/minimal-kasm-core]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kasm-core-experiment-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    outputs:
+      resolute: ${{ steps.probe.outputs.tag }}
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - id: probe
+        name: Probe Ubuntu 26.04 core tags
+        run: |
+          for tag in 1.19.0-rolling-weekly develop-rolling; do
+            if docker buildx imagetools inspect "docker.io/kasmweb/core-ubuntu-resolute:$tag"; then
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "Resolute candidate: $tag (development tag is experimental only)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo 'No accessible Resolute candidate; skip its builds.' >> "$GITHUB_STEP_SUMMARY"
+  compare:
+    needs: probe
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [desktop, noble, resolute]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      VARIANT: ${{ matrix.variant }}
+      RESOLUTE_TAG: ${{ needs.probe.outputs.resolute }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - id: config
+        name: Select build inputs
+        run: |
+          case "$VARIANT" in
+            desktop) base=ubuntu-noble-desktop; tag=1.19.0-rolling-weekly; file=ubuntu-noble-desktop.Dockerfile ;;
+            noble) base=core-ubuntu-noble; tag=1.19.0-rolling-weekly; file=ubuntu-core-experiment.Dockerfile ;;
+            resolute)
+              if [ -z "$RESOLUTE_TAG" ]; then echo 'skip=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+              base=core-ubuntu-resolute; tag="$RESOLUTE_TAG"; file=ubuntu-core-experiment.Dockerfile ;;
+          esac
+          echo "base=docker.io/kasmweb/$base:$tag" >> "$GITHUB_OUTPUT"
+          echo "name=$base" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+      - name: Build and record image size and packages
+        if: steps.config.outputs.skip != 'true'
+        env:
+          BASE: ${{ steps.config.outputs.base }}
+          BASE_NAME: ${{ steps.config.outputs.name }}
+          BASE_TAG: ${{ steps.config.outputs.tag }}
+          FILE: ${{ steps.config.outputs.file }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) exit 1;; esac
+          docker buildx build --pull --no-cache --load --platform "linux/$arch" \
+            --build-arg "BASE_IMAGE=$BASE_NAME" --build-arg "BASE_TAG=$BASE_TAG" \
+            --file "$FILE" --tag kasm-experiment:local .
+          docker pull "$BASE"
+          {
+            echo "### $VARIANT / $arch"
+            echo "Base: $BASE"
+            echo "Base image bytes: $(docker image inspect -f '{{.Size}}' "$BASE")"
+            echo "Result image bytes: $(docker image inspect -f '{{.Size}}' kasm-experiment:local)"
+            echo 'Base repository digest:'
+            docker image inspect -f '{{json .RepoDigests}}' "$BASE"
+            echo 'Package count:'
+            docker run --rm --entrypoint /bin/sh kasm-experiment:local -c 'dpkg-query -W | wc -l'
+            echo 'Selected unwanted packages (if any):'
+            docker run --rm --entrypoint /bin/sh kasm-experiment:local -c "dpkg-query -W | grep -Ei '^(zoom|slack|postman|nextcloud|sublime|xterm)' || true"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          docker run --rm --entrypoint dpkg-query kasm-experiment:local -W | sort
+      - name: Existing non-root smoke tests
+        if: steps.config.outputs.skip != 'true'
+        run: |
+          docker run --rm --entrypoint /bin/bash \
+            -v "$PWD/src/smoke-test.sh:/tmp/smoke-test.sh:ro" \
+            kasm-experiment:local /tmp/smoke-test.sh
+      - name: Core application exclusion and XTerm dependency inspection
+        if: steps.config.outputs.skip != 'true' && matrix.variant != 'desktop'
+        run: |
+          docker run --rm --entrypoint /bin/bash kasm-experiment:local -c '
+            set -e
+            for pkg in zoom slack-desktop postman nextcloud-desktop nextcloud-desktop-cmd sublime-text; do
+              if dpkg -s "$pkg" 2>/dev/null | grep -qx "Status: install ok installed"; then
+                echo "Unexpected package: $pkg"; exit 1
+              fi
+            done
+            for tool in zoom slack postman nextcloud; do
+              if command -v "$tool"; then echo "Unexpected executable: $tool"; exit 1; fi
+            done
+            if command -v xterm; then
+              echo "XTerm installed; inspecting dependencies and startup references"
+              apt-cache rdepends --installed xterm || true
+              apt-get -s purge xterm || true
+              grep -RInw xterm /dockerstartup /etc/xdg/xfce4 /home/kasm-default-profile/.config/xfce4 2>/dev/null | head -80 || true
+            fi
+          '
+      - name: Start isolated Kasm session
+        if: steps.config.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          docker run -d --name kasm-test --shm-size=512m -e VNC_PW=experiment-only-password kasm-experiment:local
+          trap 'docker logs --tail 150 kasm-test || true; docker rm -f kasm-test || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec kasm-test sh -c 'pgrep -x xfce4-session && pgrep -x xfce4-panel && curl -ksSf --user kasm_user:experiment-only-password https://127.0.0.1:6901/ >/dev/null'; then
+              echo 'XFCE, panel and HTTPS workspace endpoint started' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Workspace startup check did not pass'
+          exit 1
