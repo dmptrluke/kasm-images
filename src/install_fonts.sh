@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Update the version and both digests together from the upstream release.
-version=v3.5.1
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-curl --fail --silent --show-error --location --retry 3 \
-    "https://github.com/ryanoasis/nerd-fonts/releases/download/$version/0xProto.zip" -o 0xProto.zip
-curl --fail --silent --show-error --location --retry 3 \
-    "https://github.com/ryanoasis/nerd-fonts/releases/download/$version/RobotoMono.zip" -o RobotoMono.zip
-sha256sum --check <<'CHECKSUMS'
-8951412356611266734e2e9904173d437b804af1ffce4fe1804feef4fe9c8c3b  0xProto.zip
-b5db570b0b2bf5a3a62911aeefd2c8df91a12dcb66261169e7353f984002d5b7  RobotoMono.zip
-CHECKSUMS
-for font in 0xProto RobotoMono; do
-    install -d "/usr/share/fonts/truetype/nerd-fonts/$font"
-    unzip -oq "$font.zip" '*.ttf' -d "/usr/share/fonts/truetype/nerd-fonts/$font"
-done
+curl -fsSL --retry 3 https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip -o symbols.zip
+echo 'fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc  symbols.zip' | sha256sum -c -
+unzip -oq symbols.zip
+install -D -m 0644 SymbolsNerdFontMono-Regular.ttf /usr/share/fonts/truetype/nerd-fonts/SymbolsNerdFontMono-Regular.ttf
+install -d /etc/fonts/conf.d
+cat > /etc/fonts/conf.d/99-kasm-monospace.conf <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias binding="strong">
+    <family>monospace</family>
+    <prefer><family>Noto Sans Mono</family></prefer>
+    <accept><family>Symbols Nerd Font Mono</family><family>Noto Sans Symbols 2</family><family>Noto Color Emoji</family></accept>
+  </alias>
+  <alias>
+    <family>Noto Sans Mono</family>
+    <accept><family>Symbols Nerd Font Mono</family><family>Noto Sans Symbols 2</family><family>Noto Color Emoji</family></accept>
+  </alias>
+  <alias>
+    <family>JetBrains Mono</family>
+    <accept><family>Symbols Nerd Font Mono</family><family>Noto Sans Symbols 2</family><family>Noto Color Emoji</family></accept>
+  </alias>
+</fontconfig>
+EOF
 fc-cache -f

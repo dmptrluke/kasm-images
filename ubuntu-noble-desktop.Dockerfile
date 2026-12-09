@@ -13,23 +13,24 @@ WORKDIR $HOME
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     dbus dbus-broker dnsutils iputils-ping wget zsh git curl \
-    zoxide fzf bat python3-pip python3-bs4 python3-venv \
+    zoxide fzf bat python3-pip python3-venv \
     thunar-archive-plugin jq gnupg2 xfce4-taskmanager \
-    unzip inkscape xarchiver ca-certificates rustup build-essential && \
+    unzip xarchiver ca-certificates build-essential \
+    tmux btop rsync mtr-tiny fonts-inter fonts-noto-core fonts-noto-mono \
+    fonts-noto-color-emoji fonts-jetbrains-mono papirus-icon-theme \
+    breeze-cursor-theme gtk2-engines-murrine sassc xfce4-whiskermenu-plugin && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-COPY ./src/install_fonts.sh $INST_SCRIPTS/fonts/
-RUN bash $INST_SCRIPTS/fonts/install_fonts.sh && rm -rf $INST_SCRIPTS/fonts/
+# The upstream desktop includes Sublime Text; remove it, not just its launcher.
+RUN apt-get purge -y sublime-text && \
+    rm -f /etc/apt/sources.list.d/sublime-text.list /etc/apt/sources.list.d/sublime-text.sources \
+          "$HOME/Desktop/sublime_text.desktop"
 
-# Install current stable Rust centrally, without granting users write access
-# to the shared toolchain. Cargo uses each user's own home for its cache.
-RUN export RUSTUP_HOME=/opt/rustup CARGO_HOME=/tmp/rust-cargo; \
-    rustup default stable && \
-    ln -s "$(dirname "$(rustup which rustc)")" /opt/rust-toolchain-bin && \
-    chmod -R a-w /opt/rustup && \
-    /opt/rust-toolchain-bin/rustc --version && \
-    rm -rf "$CARGO_HOME"
-ENV PATH=/opt/rust-toolchain-bin:$PATH
+COPY src/install_fonts.sh src/install_desktop.sh src/install_cli.sh /tmp/kasm-custom/
+RUN bash /tmp/kasm-custom/install_fonts.sh && \
+    bash /tmp/kasm-custom/install_desktop.sh && \
+    bash /tmp/kasm-custom/install_cli.sh "$TARGETARCH" && \
+    rm -rf /tmp/kasm-custom
 
 # 1Password's signed APT repository (desktop package is AMD64 only here).
 RUN if [ "$TARGETARCH" = amd64 ]; then \
@@ -48,10 +49,14 @@ RUN if [ "$TARGETARCH" = amd64 ]; then \
         rm -rf /var/lib/apt/lists/* /tmp/1password.asc; \
     fi
 
-RUN chsh -s /bin/zsh kasm-user
+COPY src/configure_profile.py /usr/local/lib/kasm-custom/configure_profile.py
+RUN chsh -s /bin/zsh kasm-user && \
+    python3 /usr/local/lib/kasm-custom/configure_profile.py "$HOME" && \
+    python3 /usr/local/lib/kasm-custom/configure_profile.py --install-hook
 COPY ./src/.zshrc $HOME/
 RUN chown 1000:0 $HOME && $STARTUPDIR/set_user_permission.sh $HOME
 
+ENV SHELL=/bin/zsh
 ENV HOME=/home/kasm-user
 WORKDIR $HOME
 RUN mkdir -p $HOME && chown -R 1000:0 $HOME
