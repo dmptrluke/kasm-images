@@ -27,8 +27,14 @@ gpg --batch --yes --dearmor -o /etc/apt/keyrings/kasm-microsoft.gpg microsoft.as
 chmod 0644 /etc/apt/keyrings/kasm-microsoft.gpg
 rm -f /etc/apt/sources.list.d/vscode.list /etc/apt/sources.list.d/vscode.sources /etc/apt/sources.list.d/code.list /etc/apt/sources.list.d/code.sources
 printf 'deb [arch=%s signed-by=/etc/apt/keyrings/kasm-microsoft.gpg] https://packages.microsoft.com/repos/code stable main\n' "$arch" > /etc/apt/sources.list.d/vscode.list
+curl -fsSL --retry 3 https://repo.vivaldi.com/archive/linux_signing_key.pub -o vivaldi.asc
+gpg --batch --yes --dearmor -o /etc/apt/keyrings/kasm-vivaldi.gpg vivaldi.asc
+chmod 0644 /etc/apt/keyrings/kasm-vivaldi.gpg
+printf 'deb [arch=%s signed-by=/etc/apt/keyrings/kasm-vivaldi.gpg] https://repo.vivaldi.com/archive/deb/ stable main\n' "$arch" > /etc/apt/sources.list.d/kasm-vivaldi.list
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gh code
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gh code vivaldi-stable
+# Avoid duplicate repository definitions from the package post-install script.
+rm -f /etc/apt/sources.list.d/vivaldi.list /etc/apt/sources.list.d/vivaldi.sources /etc/apt/sources.list.d/vivaldi-archive.list
 # A package upgrade may restore a desktop entry.
 for f in /usr/share/applications/code.desktop /usr/share/applications/code-url-handler.desktop /usr/share/applications/com.microsoft.VSCode.desktop "$HOME/Desktop/code.desktop"; do
     if [ -f "$f" ]; then sed -i '/^Exec=/s/ --no-sandbox\b//g' "$f"; fi

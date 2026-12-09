@@ -46,7 +46,7 @@ def parser():
     p.optionxform = str
     return p
 
-def apply(home):
+def apply_v1(home):
     marker = home / ".config/kasm-custom" / VERSION
     if marker.exists():
         return
@@ -55,7 +55,7 @@ def apply(home):
     root = xml_config(path, "xsettings")
     for group, values in {
         "Net": {"ThemeName": ("string", "Qogir-Dark"), "IconThemeName": ("string", "Papirus-Dark")},
-        "Gtk": {"FontName": ("string", "Inter 10"), "MonospaceFontName": ("string", "Monospace 11"), "CursorThemeName": ("string", "Breeze_Snow"), "CursorThemeSize": ("int", 24)},
+        "Gtk": {"FontName": ("string", "Inter 10"), "MonospaceFontName": ("string", "Noto Sans Mono 11"), "CursorThemeName": ("string", "Breeze_Snow"), "CursorThemeSize": ("int", 24)},
         "Xft": {"Antialias": ("int", 1), "Hinting": ("int", 1), "HintStyle": ("string", "hintslight"), "RGBA": ("string", "none")},
     }.items():
         parent = prop(root, group, "empty")
@@ -95,7 +95,7 @@ def apply(home):
     for key, val in theme["Scheme"].items():
         if key.startswith("Color"):
             target[key] = val
-    target.update({"FontName": "Monospace 11", "FontUseSystem": "FALSE", "BackgroundMode": "TERMINAL_BACKGROUND_SOLID", "RunCustomCommand": "FALSE"})
+    target.update({"FontName": "Noto Sans Mono 11", "FontUseSystem": "FALSE", "BackgroundMode": "TERMINAL_BACKGROUND_SOLID", "RunCustomCommand": "FALSE"})
     from io import StringIO
     out = StringIO()
     cfg.write(out, space_around_delimiters=False)
@@ -113,6 +113,92 @@ def apply(home):
         write(path, json.dumps(settings, indent=2) + "\n")
     (home / "Desktop/sublime_text.desktop").unlink(missing_ok=True)
     write(marker, VERSION + "\n")
+
+
+def apply_v2(home):
+    marker = home / ".config/kasm-custom/desktop-v2"
+    if marker.exists():
+        return
+    xml = home / ".config/xfce4/xfconf/xfce-perchannel-xml"
+    path = xml / "xsettings.xml"
+    root = xml_config(path, "xsettings")
+    prop(prop(root, "Gtk", "empty"), "MonospaceFontName", "string", "Noto Sans Mono 11")
+    save_xml(path, root)
+
+    # Support both the old terminalrc and the current Xfconf backend.
+    path = home / ".config/xfce4/terminal/terminalrc"
+    cfg = parser()
+    cfg.read(path)
+    if not cfg.has_section("Configuration"):
+        cfg.add_section("Configuration")
+    cfg["Configuration"].update({"FontName": "Noto Sans Mono 11", "FontUseSystem": "FALSE"})
+    from io import StringIO
+    out = StringIO()
+    cfg.write(out, space_around_delimiters=False)
+    write(path, out.getvalue())
+    path = xml / "xfce4-terminal.xml"
+    root = xml_config(path, "xfce4-terminal")
+    # Keep the approved palette when creating a native configuration for a
+    # fresh profile, while leaving an existing native palette untouched.
+    if not path.exists():
+        import re
+        for key, value in cfg["Configuration"].items():
+            if key.startswith("Color") and value.startswith("#"):
+                name = re.sub(r"(?<!^)(?=[A-Z])", "-", key).lower()
+                prop(root, name, "string", value)
+    prop(root, "font-name", "string", "Noto Sans Mono 11")
+    prop(root, "font-use-system", "bool", "false")
+    save_xml(path, root)
+
+    path = xml / "xfce4-panel.xml"
+    if path.exists():
+        root = xml_config(path, "xfce4-panel")
+        plugins = root.find("property[@name='plugins']")
+        panels = root.find("property[@name='panels']")
+        if plugins is not None and panels is not None:
+            by_id = {int(item.get("name").split("-")[-1]): item
+                     for item in plugins.findall("property")
+                     if item.get("name", "").startswith("plugin-")}
+            next_id = max(by_id, default=0) + 1
+            for plugin_id, item in by_id.items():
+                if item.get("value") != "whiskermenu":
+                    continue
+                prop(item, "position-categories-alternate", "bool", "true")
+                prop(item, "menu-width", "int", 600)
+                rc = home / ".config/xfce4/panel" / f"whiskermenu-{plugin_id}.rc"
+                if rc.exists():
+                    lines = rc.read_text().splitlines()
+                    settings = {"position-categories-alternate": "true", "menu-width": "600"}
+                    end = next((i for i, line in enumerate(lines) if line.startswith("[")), len(lines))
+                    prefix = [line for line in lines[:end] if line.partition("=")[0] not in settings]
+                    prefix.extend(f"{key}={value}" for key, value in settings.items())
+                    write(rc, "\n".join(prefix + lines[end:]) + "\n")
+
+            groups = {"whiskermenu", "applicationsmenu", "tasklist", "pager", "systray", "statusnotifier"}
+            for panel in panels.findall("property"):
+                ids = panel.find("property[@name='plugin-ids']")
+                if ids is None:
+                    continue
+                values = ids.findall("value")
+                kinds = [by_id.get(int(value.get("value"))) for value in values]
+                names = [item.get("value") if item is not None else "" for item in kinds]
+                if "whiskermenu" not in names or "tasklist" not in names:
+                    continue
+                for i in range(len(values) - 1, 0, -1):
+                    if names[i - 1] in groups and names[i] in groups and names[i - 1] != names[i]:
+                        item = prop(plugins, f"plugin-{next_id}", "string", "separator")
+                        prop(item, "style", "uint", 0)
+                        prop(item, "expand", "bool", "false")
+                        ids.insert(i, ET.Element("value", type="int", value=str(next_id)))
+                        next_id += 1
+        save_xml(path, root)
+    write(marker, "desktop-v2\n")
+
+
+def apply(home):
+    apply_v1(home)
+    apply_v2(home)
+
 
 def install_hook():
     path = Path("/dockerstartup/vnc_startup.sh")

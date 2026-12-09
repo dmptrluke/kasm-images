@@ -5,7 +5,7 @@ test -x /dockerstartup/set_user_permission.sh
 test "$(getent passwd kasm-user | cut -d: -f7)" = /bin/zsh
 test "$SHELL" = /bin/zsh
 test -s /home/kasm-default-profile/.zshrc
-for tool in zsh zoxide fzf batcat jq git python3 xarchiver tmux btop uv uvx ruff gh rsync mtr code xfce4-popup-whiskermenu; do
+for tool in zsh zoxide fzf batcat jq git python3 xarchiver tmux btop uv uvx ruff gh rsync mtr code vivaldi-stable xfce4-popup-whiskermenu; do
     command -v "$tool"
 done
 python3 -c 'import venv'
@@ -13,6 +13,7 @@ uv --version
 ruff --version
 gh --version
 code --version
+vivaldi-stable --version
 ! command -v subl
 test -s /usr/share/themes/Qogir-Dark/gtk-3.0/gtk.css
 test -s /usr/share/themes/Qogir-Dark/xfwm4/themerc
@@ -42,4 +43,14 @@ panel = ET.parse(root / "xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml")
 assert any(p.get("value") == "whiskermenu" for p in panel.iter("property"))
 assert any(p.get("value") == "tasklist" for p in panel.iter("property"))
 assert (root / "kasm-custom/desktop-v1").exists()
+assert (root / "kasm-custom/desktop-v2").exists()
+plugins = panel.find("property[@name='plugins']")
+menus = [p for p in plugins.findall("property") if p.get("value") == "whiskermenu"]
+assert menus
+for menu in menus:
+    assert menu.find("property[@name='menu-width']").get("value") == "600"
+    assert menu.find("property[@name='position-categories-alternate']").get("value") == "true"
+terminal = ET.parse(root / "xfce4/xfconf/xfce-perchannel-xml/xfce4-terminal.xml")
+assert terminal.find("property[@name='font-name']").get("value") == "Noto Sans Mono 11"
+assert terminal.find("property[@name='font-use-system']").get("value") == "false"
 PY
