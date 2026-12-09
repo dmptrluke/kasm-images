@@ -1,81 +1,91 @@
-name: Build Main Branch
+name: Build rolling Kasm workspace
 
 on:
   push:
-    branches:
-      - 'main'
+    branches: [main]
+  pull_request:
+    branches: [main]
   schedule:
-    - cron: "0 6 * * 2"
+    - cron: '0 6 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kasm-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/dmptrluke/kasm-workspace-ubuntu-noble-desktop
+  KASM_VERSION: '1.19.0'
+  BUILD_ID: '${{ github.run_id }}-${{ github.run_attempt }}'
 
 jobs:
-  list-files:
-    runs-on: ubuntu-latest
-    outputs:
-      paths: ${{ steps.list-files.outputs.paths }}
-    steps:
-      - name: List Files
-        id: list-files
-        uses: step-security/list-files-action@464ef5e3b836c10de192b6a836e0a794662f072b # v3.0.5
-        with:
-          repo: ${{ github.repository }}
-          ref: ${{ github.ref }}
-          path: "."
-          ext: ".Dockerfile"
-
   build:
-    needs: list-files
-        
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build fresh workspace
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker buildx build --pull --no-cache --load \
+            --platform "linux/$ARCH" \
+            --build-arg "KASM_VERSION=$KASM_VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --file ubuntu-noble-desktop.Dockerfile \
+            --tag "$IMAGE:$KASM_VERSION-build-$BUILD_ID-$ARCH" .
+      - name: Smoke test as kasm-user
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker run --rm --entrypoint /bin/bash \
+            -v "$PWD/src/smoke-test.sh:/tmp/smoke-test.sh:ro" \
+            "$IMAGE:$KASM_VERSION-build-$BUILD_ID-$ARCH" /tmp/smoke-test.sh
+          docker image inspect --format 'Uncompressed image bytes: {{.Size}}' \
+            "$IMAGE:$KASM_VERSION-build-$BUILD_ID-$ARCH"
+      - name: Publish tested architecture
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$KASM_VERSION-build-$BUILD_ID-$ARCH"
+
+  promote:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
     permissions:
       packages: write
-      contents: read
-      
-    strategy:
-      matrix:
-        version: ['1.17.0', '1.18.0']
-        paths: ${{ fromJson(needs.list-files.outputs.paths) }}
-
-    runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          fetch-depth: 0
-
-      - name: Free Disk Space (Ubuntu)
-        uses: BRAINSia/free-disk-space@f9f59b0ef974ff4b873aa243ce5278ab644eedc6 # v2.1.2
-        with:
-          tool-cache: false
-          mandb: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: false
-          swap-storage: true
-
-      - name: get image info
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Publish multi-architecture build and rolling alias
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "IMAGENAME=${{ matrix.paths }}" | sed 's/\.\///g' | sed 's/\.[^.]*$//' >>${GITHUB_ENV}
-          sed -i "s/%VER%/${{ matrix.version }}/" ${{ matrix.paths }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Log in to registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u $ --password-stdin
-
-      - name: Build and push
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: ${{ matrix.paths }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/dmptrluke/kasm-workspace-${{ env.IMAGENAME }}:${{ matrix.version }}
-          cache-from: type=registry,ref=ghcr.io/dmptrluke/kasm-workspace-${{ env.IMAGENAME }}:${{ matrix.version }}
-
-          cache-to: type=inline
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          build="$IMAGE:$KASM_VERSION-build-$BUILD_ID"
+          docker buildx imagetools create --tag "$build" \
+            "$build-amd64" "$build-arm64"
+          docker buildx imagetools inspect "$build"
+          docker buildx imagetools create --tag "$IMAGE:$KASM_VERSION-rolling-weekly" "$build"
+          echo "Published $build and $IMAGE:$KASM_VERSION-rolling-weekly" >> "$GITHUB_STEP_SUMMARY"
