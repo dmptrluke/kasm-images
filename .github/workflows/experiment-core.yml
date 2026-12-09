@@ -13,35 +13,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  probe:
-    runs-on: ubuntu-24.04
-    outputs:
-      resolute: ${{ steps.probe.outputs.tag }}
-    steps:
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - id: probe
-        name: Probe Ubuntu 26.04 core tags
-        run: |
-          for tag in 1.19.0-rolling-weekly develop-rolling; do
-            if docker buildx imagetools inspect "docker.io/kasmweb/core-ubuntu-resolute:$tag"; then
-              echo "tag=$tag" >> "$GITHUB_OUTPUT"
-              echo "Resolute candidate: $tag (development tag is experimental only)" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          echo 'No accessible Resolute candidate; skip its builds.' >> "$GITHUB_STEP_SUMMARY"
   compare:
-    needs: probe
     strategy:
       fail-fast: false
       matrix:
-        variant: [desktop, noble, resolute]
+        variant: [desktop, noble]
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       VARIANT: ${{ matrix.variant }}
-      RESOLUTE_TAG: ${{ needs.probe.outputs.resolute }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -53,16 +34,12 @@ jobs:
           case "$VARIANT" in
             desktop) base=ubuntu-noble-desktop; tag=1.19.0-rolling-weekly; file=ubuntu-noble-desktop.Dockerfile ;;
             noble) base=core-ubuntu-noble; tag=1.19.0-rolling-weekly; file=ubuntu-core-experiment.Dockerfile ;;
-            resolute)
-              if [ -z "$RESOLUTE_TAG" ]; then echo 'skip=true' >> "$GITHUB_OUTPUT"; exit 0; fi
-              base=core-ubuntu-resolute; tag="$RESOLUTE_TAG"; file=ubuntu-core-experiment.Dockerfile ;;
           esac
           echo "base=docker.io/kasmweb/$base:$tag" >> "$GITHUB_OUTPUT"
           echo "name=$base" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "file=$file" >> "$GITHUB_OUTPUT"
       - name: Build and record image size and packages
-        if: steps.config.outputs.skip != 'true'
         env:
           BASE: ${{ steps.config.outputs.base }}
           BASE_NAME: ${{ steps.config.outputs.name }}
@@ -89,13 +66,12 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint dpkg-query kasm-experiment:local -W | sort
       - name: Existing non-root smoke tests
-        if: steps.config.outputs.skip != 'true'
         run: |
           docker run --rm --entrypoint /bin/bash \
             -v "$PWD/src/smoke-test.sh:/tmp/smoke-test.sh:ro" \
             kasm-experiment:local /tmp/smoke-test.sh
       - name: Selected application verification
-        if: steps.config.outputs.skip != 'true' && matrix.variant != 'desktop'
+        if: matrix.variant != 'desktop'
         run: |
           docker run --rm --entrypoint /bin/bash kasm-experiment:local -c '
             set -e
@@ -112,7 +88,7 @@ jobs:
             fi
           '
       - name: Core application exclusion and XTerm dependency inspection
-        if: steps.config.outputs.skip != 'true' && matrix.variant != 'desktop'
+        if: matrix.variant != 'desktop'
         run: |
           docker run --rm --entrypoint /bin/bash kasm-experiment:local -c '
             set -e
@@ -132,7 +108,6 @@ jobs:
             fi
           '
       - name: Start isolated Kasm session
-        if: steps.config.outputs.skip != 'true'
         run: |
           set -euo pipefail
           docker run -d --name kasm-test --shm-size=512m -e VNC_PW=experiment-only-password kasm-experiment:local

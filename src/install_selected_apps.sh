@@ -12,7 +12,7 @@ curl -fsSL --retry 3 https://packages.mozilla.org/apt/repo-signing-key.gpg -o "$
 export GNUPGHOME="$tmp/gnupg"
 install -d -m 0700 "$GNUPGHOME"
 gpg --batch --import "$tmp/google.asc" "$tmp/mozilla.asc"
-gpg --batch --export 4CCA1EAF950CEE4AB83976DCA040830F7FAC5991 > /etc/apt/keyrings/kasm-google.gpg
+gpg --batch --export EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 > /etc/apt/keyrings/kasm-google.gpg
 gpg --batch --export 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3 > /etc/apt/keyrings/kasm-mozilla.gpg
 test -s /etc/apt/keyrings/kasm-google.gpg
 test -s /etc/apt/keyrings/kasm-mozilla.gpg
@@ -33,7 +33,7 @@ apt-get install -y --no-install-recommends google-chrome-stable firefox p11-kit-
 chrome_source
 
 # Adapted from Kasm release/1.19.0 Telegram installation. Ubuntu Noble
-# and Resolute do not package telegram-desktop; upstream binary is x86-64.
+# does not package telegram-desktop; upstream binary is x86-64.
 if [ "$arch" = amd64 ]; then
     curl -fsSL --retry 3 https://telegram.org/dl/desktop/linux -o "$tmp/telegram.tar.xz"
     tar -xf "$tmp/telegram.tar.xz" -C /opt/
