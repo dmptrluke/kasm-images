@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: kasm-build-${{ github.event.pull_request.number || github.ref }}
+  group: kasm-build-v2-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 env:
